@@ -3,94 +3,181 @@ package main
 import (
 	"bufio"
 	"fmt"
-	"log"
 	"net"
 	"os"
+	"strings"
 	"sync"
 	"time"
 )
 
+const (
+	maxClients  = 10
+	defaultPort = "8989"
+)
+
+// ASCII art for Linux logo
+const linuxLogo = "Welcome to TCP-Chat!\n" +
+	"         _nnnn_\n" +
+	"        dGGGGMMb\n" +
+	"       @p~qp~~qMb\n" +
+	"       M|@||@) M|\n" +
+	"       @,----.JM|\n" +
+	"      JS^\\__/  qKL\n" +
+	"     dZP        qKRb\n" +
+	"    dZP          qKKb\n" +
+	"   fZP            SMMb\n" +
+	"   HZM            MMMM\n" +
+	"   FqM            MMMM\n" +
+	" __| \".        |\\dS\"qML\n" +
+	" |    `.       | `' \\Zq\n" +
+	"_)      \\.___.,|     .'\n" +
+	"\\____   )MMMMMP|   .'\n" +
+	"     `-'       `--'\n" +
+	"[ENTER YOUR NAME]:"
+
+// Client map and channels
 var (
-	clients   = make(map[net.Conn]string) // Store clients
-	clientMux sync.Mutex                  // Protects access to clients
-	messages  = make(chan string)         // Channel for broadcasting messages
+	clients     = map[net.Conn]string{}
+	clientsLock sync.Mutex
+
+	messages = make(chan struct {
+		content string
+		sender  net.Conn
+	})
+	history     []string // Slice to store message history
+	historyLock sync.Mutex
 )
 
 func main() {
-	port := "8989" // Default port
+	port := defaultPort
 
 	if len(os.Args) > 2 {
 		fmt.Println("[USAGE]: ./TCPChat $port")
 		return
 	}
-	if len(os.Args) > 1 {
+	if len(os.Args) == 2 {
 		port = os.Args[1]
 	}
-
-
-	// Start listening on the specified port
 	listener, err := net.Listen("tcp", ":"+port)
 	if err != nil {
 		fmt.Println("Error starting server:", err)
 		return
 	}
 	defer listener.Close()
-
 	fmt.Println("Listening on port:", port)
 
-	// Start a goroutine to broadcast messages to all clients
 	go broadcastMessages()
-
+	
 	for {
 		conn, err := listener.Accept()
 		if err != nil {
-			log.Println("Error accepting connection:", err)
+			fmt.Println("Error accepting connection:", err)
 			continue
 		}
-		go handleClient(conn)
+
+		// Handle each client in a separate goroutine
+		go func(conn net.Conn) {
+			defer conn.Close()
+
+			// Check if the chat room is full
+			clientsLock.Lock()
+			if len(clients) >= maxClients {
+				conn.Write([]byte("Chat room is full. Try again later.\n"))
+				clientsLock.Unlock()
+				return
+			}
+			clientsLock.Unlock()
+
+			// Send Linux logo and prompt for name
+			conn.Write([]byte(linuxLogo))
+			reader := bufio.NewReader(conn)
+			name, err := reader.ReadString('\n')
+			if err != nil {
+				return
+			}
+			name = strings.TrimSpace(name)
+
+			// Validate name
+			if name == "" {
+				conn.Write([]byte("Please enter a non-empty name.\n"))
+				return
+			}
+
+			// Add client to the map
+			clientsLock.Lock()
+			clients[conn] = name
+			clientsLock.Unlock()
+
+			// Send history to the new client
+			historyLock.Lock()
+			for _, oldMessage := range history {
+				conn.Write([]byte(oldMessage + "\n"))
+			}
+			historyLock.Unlock()
+
+			// Notify other clients
+			messages <- struct {
+				content string
+				sender  net.Conn
+			}{
+				content: fmt.Sprintf("%s has joined the chat...", name),
+				sender:  conn,
+			}
+			// Handle communication with the client
+			handleClient(conn, name)
+		}(conn)
 	}
 }
 
-func handleClient(conn net.Conn) {
+func handleClient(conn net.Conn, name string) {
+	defer conn.Close()
 	defer func() {
-		clientMux.Lock()
+		clientsLock.Lock()
 		delete(clients, conn)
-		clientMux.Unlock()
-		messages <- fmt.Sprintf("%s has left the chat", clients[conn])
-
-		conn.Close()
+		clientsLock.Unlock()
+		messages <- struct {
+			content string
+			sender  net.Conn
+		}{
+			content: fmt.Sprintf("%s has left the chat.", name),
+			sender:  conn,
+		}
 	}()
 
-	clientMux.Lock()
-	clients[conn] = conn.RemoteAddr().String()
-	clientMux.Unlock()
-
-	messages <- fmt.Sprintf("%s has joined the chat", clients[conn])
-
-	fmt.Fprintln(conn, "Welcome to TCP-Chat!")
-	fmt.Fprintln(conn, "Enter your messages:")
-
-	scanner := bufio.NewScanner(conn)
-	for scanner.Scan() {
-		msg := scanner.Text()
-		if msg != "" {
-			clientMux.Lock()
-			messages <- fmt.Sprintf("%s: %s", clients[conn], msg)
-			clientMux.Unlock()
+	reader := bufio.NewReader(conn)
+	for {
+		msg, err := reader.ReadString('\n')
+		if err != nil {
+			return
 		}
-		if msg != "" {
-			timestamp := time.Now().Format("2006-01-02 15:04:05")
-			messages <- fmt.Sprintf("[%s][%s]: %s", timestamp, clients[conn], msg)
+		msg = strings.TrimSpace(msg)
+		if msg == "" {
+			continue
+		}
+		timestamp := time.Now().Format("2006-01-02 15:04:05")
+		messages <- struct {
+			content string
+			sender  net.Conn
+		}{
+			content: fmt.Sprintf("[%s][%s]: %s", timestamp, name, msg),
+			sender:  conn,
 		}
 	}
 }
 
 func broadcastMessages() {
 	for msg := range messages {
-		clientMux.Lock()
-		for client := range clients {
-			fmt.Fprintln(client, msg)
+
+		historyLock.Lock()
+		history = append(history, msg.content)
+		historyLock.Unlock()
+
+		clientsLock.Lock()
+		for conn := range clients {
+			if conn != msg.sender {
+				conn.Write([]byte(msg.content + "\n"))
+			}
 		}
-		clientMux.Unlock()
+		clientsLock.Unlock()
 	}
 }
