@@ -67,7 +67,7 @@ func main() {
 	fmt.Println("Listening on port:", port)
 
 	go broadcastMessages()
-	
+
 	for {
 		conn, err := listener.Accept()
 		if err != nil {
@@ -146,6 +146,11 @@ func handleClient(conn net.Conn, name string) {
 
 	reader := bufio.NewReader(conn)
 	for {
+		// Send the prompt to the client
+
+		timestamp := time.Now().Format("2006-01-02 15:04:05")
+		conn.Write([]byte(fmt.Sprintf("[%s][%s]:", timestamp, name)))
+
 		msg, err := reader.ReadString('\n')
 		if err != nil {
 			return
@@ -154,12 +159,12 @@ func handleClient(conn net.Conn, name string) {
 		if msg == "" {
 			continue
 		}
-		timestamp := time.Now().Format("2006-01-02 15:04:05")
+
 		messages <- struct {
 			content string
 			sender  net.Conn
 		}{
-			content: fmt.Sprintf("[%s][%s]: %s", timestamp, name, msg),
+			content: fmt.Sprintf("[%s][%s]:%s", timestamp, name, msg),
 			sender:  conn,
 		}
 	}
