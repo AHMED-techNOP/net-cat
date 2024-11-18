@@ -43,6 +43,7 @@ var (
 	messages = make(chan struct {
 		content string
 		sender  net.Conn
+		accces  string
 	})
 	history     []string // Slice to store message history
 	historyLock sync.Mutex
@@ -111,7 +112,7 @@ func main() {
 			// Send history to the new client
 			historyLock.Lock()
 			for _, oldMessage := range history {
-				conn.Write([]byte(oldMessage + "\n"))
+					conn.Write([]byte(oldMessage + "\n"))
 			}
 			historyLock.Unlock()
 
@@ -119,6 +120,7 @@ func main() {
 			messages <- struct {
 				content string
 				sender  net.Conn
+				accces  string
 			}{
 				content: fmt.Sprintf("%s has joined the chat...", name),
 				sender:  conn,
@@ -138,6 +140,7 @@ func handleClient(conn net.Conn, name string) {
 		messages <- struct {
 			content string
 			sender  net.Conn
+			accces  string
 		}{
 			content: fmt.Sprintf("%s has left the chat.", name),
 			sender:  conn,
@@ -163,9 +166,11 @@ func handleClient(conn net.Conn, name string) {
 		messages <- struct {
 			content string
 			sender  net.Conn
+			accces  string
 		}{
 			content: fmt.Sprintf("[%s][%s]:%s", timestamp, name, msg),
 			sender:  conn,
+			accces:  fmt.Sprintf("[%s][%s]:%s", timestamp, name, msg),
 		}
 	}
 }
@@ -174,13 +179,20 @@ func broadcastMessages() {
 	for msg := range messages {
 
 		historyLock.Lock()
-		history = append(history, msg.content)
+		if len(msg.accces) != 0 {
+			history = append(history, msg.accces)
+		}
 		historyLock.Unlock()
 
 		clientsLock.Lock()
 		for conn := range clients {
 			if conn != msg.sender {
+				conn.Write([]byte("\n"))
 				conn.Write([]byte(msg.content + "\n"))
+				timestamp := time.Now().Format("2006-01-02 15:04:05")
+
+				conn.Write([]byte(fmt.Sprintf("[%s][%s]:", timestamp, clients[conn])))
+
 			}
 		}
 		clientsLock.Unlock()
