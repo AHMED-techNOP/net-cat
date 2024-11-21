@@ -11,7 +11,7 @@ import (
 )
 
 const (
-	maxClients  = 2
+	maxClients  = 10
 	defaultPort = "8989"
 )
 
