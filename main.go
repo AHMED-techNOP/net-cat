@@ -11,7 +11,7 @@ import (
 )
 
 const (
-	maxClients  = 10
+	maxClients  = 2
 	defaultPort = "8989"
 )
 
@@ -77,7 +77,7 @@ func main() {
 		}
 
 		// Handle each client in a separate goroutine
-		go func(conn net.Conn) {
+		go func() {
 			defer conn.Close()
 
 			// Check if the chat room is full
@@ -91,17 +91,35 @@ func main() {
 
 			// Send Linux logo and prompt for name
 			conn.Write([]byte(linuxLogo))
+			firsttime := true
+		again:
+
+			if !firsttime {
+				conn.Write([]byte("invalid name retry :"))
+			}
 			reader := bufio.NewReader(conn)
 			name, err := reader.ReadString('\n')
 			if err != nil {
 				return
 			}
 			name = strings.TrimSpace(name)
+			for _, s := range name {
+				if !(s >= 32 && s <= 126) || len(name) > len("Hubert Blaine Wolfeschlegelsteinhausenbergerdorff Sr") {
+					firsttime = false
+					goto again
+				}
+			}
+			for _, s := range clients {
+				if name == s {
+					firsttime = false
+					goto again
+				}
+			}
 
 			// Validate name
 			if name == "" {
-				conn.Write([]byte("Please enter a non-empty name.\n"))
-				return
+				conn.Write([]byte("Please enter a non-empty name :"))
+				goto again
 			}
 
 			// Add client to the map
@@ -112,7 +130,7 @@ func main() {
 			// Send history to the new client
 			historyLock.Lock()
 			for _, oldMessage := range history {
-					conn.Write([]byte(oldMessage + "\n"))
+				conn.Write([]byte(oldMessage + "\n"))
 			}
 			historyLock.Unlock()
 
@@ -127,7 +145,7 @@ func main() {
 			}
 			// Handle communication with the client
 			handleClient(conn, name)
-		}(conn)
+		}()
 	}
 }
 
